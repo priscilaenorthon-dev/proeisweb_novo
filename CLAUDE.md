@@ -294,6 +294,12 @@ O relogin após marcar foi mantido (custa 0,3s dentro da espera). Handler do rob
 segura a requisição por `window+420s`. Teste: `tests/test_espera_15s.py`.
 **Teste real autorizado pelo dono (03/12 10h36):** 2 reservas marcadas, 0 recusas —
 MOTO PATRULHA 05/12 às 10h36:17,7 e RAS SÃO FIDÉLIS 08/12 às 10h36:33,6 (15,9s depois).
+**Teste "mesma sessão" pedido pelo dono (03/12 11h14):** sem login novo e sem espera
+(`run-batch-fast` com `relogin_apos_marcar=false`, `cooldown_segundos=0`): MOTO PATRULHA
+06/12 marcada às 11h14:52,7; a 2ª (RAS VOLUNTÁRIO 8 BPM RR 10/12 14h) levou **16 recusas**
+(0,7s … 19,5s, inclusive 15,1/15,7/16,8/18,7/19,5s) e só entrou aos **20,5s**. Manter a
+sessão NÃO dribla o intervalo e saiu pior que esperar 15,5s com login novo (15,9s, 0
+recusas). Uma amostra de cada; o padrão do robô (espera + relogin) foi mantido.
 Consequência: só a 1ª vaga sai no 1º segundo; a ordem dos eventos passou a importar
 (hoje é ordem de data). **Pendente:** dono decidir critério de prioridade.
 
