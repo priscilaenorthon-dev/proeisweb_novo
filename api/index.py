@@ -89,6 +89,9 @@ class BatchRunRequest(BaseModel):
     # recebida para reatachar sem iniciar um batch duplicado.
     resume_op_id: str = ""
     resume_from: int = 0
+    # Ajustes de teste: None = comportamento padrao do robo.
+    relogin_apos_marcar: Optional[bool] = None
+    cooldown_segundos: Optional[float] = None
 
     # Credenciais/configuracoes compartilhadas do lote.
     login: str = ""
@@ -527,6 +530,8 @@ _LOG_KEY_PATTERN = re.compile(
     r"|CONTINUA na tela"
     r"|uma marcacao por login"
     r"|15s entre"
+    r"|\[intervalo\]"
+    r"|Modo de teste"
     r"|aguardar entre inscricoes"
     r"|nao marca mais"
     r"|confianca baixa"
@@ -1153,6 +1158,13 @@ async def run_batch_fast(body: BatchRunRequest):
                     password=password_val,
                     gemini_api_key=gemini_key,
                 )
+            # Ajustes de teste desta rodada (nao mudam o robo agendado).
+            if body.relogin_apos_marcar is not None:
+                client.relogin_after_mark = bool(body.relogin_apos_marcar)
+            if body.cooldown_segundos is not None:
+                client.mark_cooldown_seconds = max(0.0, float(body.cooldown_segundos))
+            if body.relogin_apos_marcar is not None or body.cooldown_segundos is not None:
+                print(f"[OP] Modo de teste: relogin_apos_marcar={body.relogin_apos_marcar} | cooldown_segundos={body.cooldown_segundos}")
 
             t_session = time.monotonic()
             _warmup_event.wait(timeout=30)

@@ -505,6 +505,9 @@ class ProeisHTTP:
         # Desde 03/12 o site responde "Aguarde 15 segundos para realizar nova
         # inscricao": instante (time.monotonic) a partir do qual pode clicar de novo.
         self.cooldown_until = 0.0
+        # Ajustes de teste por rodada (None = usa as variaveis de ambiente).
+        self.relogin_after_mark: bool | None = None
+        self.mark_cooldown_seconds: float | None = None
         # Registro de todas as vagas que apareceram na operacao (para conferencia
         # posterior de nome/endereco no log do Executar). Deduplicado.
         self.seen_vaga_labels: list[tuple[str, str]] = []
@@ -2144,11 +2147,17 @@ class ProeisHTTP:
             if success:
                 self.consecutive_site_rejections = 0
                 self._label_pending_captcha(True, context="clique-aceito")
+                _desde = getattr(self, "last_mark_monotonic", None)
+                if _desde is not None:
+                    _log("VAGA", f"[intervalo] clique ACEITO {time.monotonic() - _desde:.1f}s apos a marcacao anterior "
+                                 f"(login novo entre elas: {'sim' if getattr(self, '_relogou_desde_marca', False) else 'nao'}).")
+                self._relogou_desde_marca = False
                 # Esta sessao ja marcou: o proximo clique so entra apos novo login.
-                self.needs_fresh_login = True
+                self.needs_fresh_login = self._relogin_apos_marcar()
                 # E o site exige um intervalo entre inscricoes (mensagem de 03/12:
                 # "Aguarde 15 segundos para realizar nova inscricao").
-                self.cooldown_until = time.monotonic() + float(os.getenv("MARK_COOLDOWN_SECONDS", "15.5"))
+                self.cooldown_until = time.monotonic() + self._cooldown_segundos()
+                self.last_mark_monotonic = time.monotonic()
                 break
             # Guarda a imagem do captcha deste clique para conferencia posterior.
             self._label_pending_captcha(False, context="clique-recusado")
@@ -2157,7 +2166,10 @@ class ProeisHTTP:
                 # 12/11 e 19/11: 6 aceitos, todos no 1o clique apos um login; 37
                 # recusados, todos numa sessao que ja tinha marcado; captcha certo
                 # nao muda nada). Insistir na mesma tela so queima tempo: relogar.
-                self.needs_fresh_login = True
+                self.needs_fresh_login = self._relogin_apos_marcar()
+                _desde = getattr(self, "last_mark_monotonic", None)
+                if _desde is not None:
+                    _log("VAGA", f"[intervalo] clique recusado {time.monotonic() - _desde:.1f}s apos a ultima marcacao.")
                 if any("aguarde" in norm(a) and "segundo" in norm(a) for a in self.last_click_alerts):
                     # O site esta contando o intervalo entre inscricoes. Se nao sabemos
                     # quando ele vence (marcacao feita fora desta rodada), espera um
@@ -2210,6 +2222,16 @@ class ProeisHTTP:
             # gravou de fato. So loga — nunca desfaz uma marcacao conquistada.
             self.audit_marking(nome_evento, data_evento, hora_evento)
         return success
+
+    def _relogin_apos_marcar(self) -> bool:
+        if self.relogin_after_mark is not None:
+            return bool(self.relogin_after_mark)
+        return os.getenv("RELOGIN_AFTER_MARK", "1") in ("1", "true", "yes")
+
+    def _cooldown_segundos(self) -> float:
+        if self.mark_cooldown_seconds is not None:
+            return float(self.mark_cooldown_seconds)
+        return float(os.getenv("MARK_COOLDOWN_SECONDS", "15.5"))
 
     def _same_candidate(
         self, soup: BeautifulSoup, prefer_norm: str, titular_only: bool,
@@ -3235,6 +3257,7 @@ def run_one_batch_event(
                 client.soup = None
                 client.login_flow()
                 client.needs_fresh_login = False
+                client._relogou_desde_marca = True
                 last_group = ("", "", "")
                 relogou = True
             # Intervalo obrigatorio entre inscricoes (03/12: "Aguarde 15 segundos para
