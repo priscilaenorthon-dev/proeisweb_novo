@@ -50,18 +50,21 @@ class SiteFalso:
     def __init__(self, relogio):
         self.relogio = relogio
         self.tentativas_login = 0
+        self.sondagens = 0
         self.entrou_em = None
 
     def _fora_do_ar(self):
         return self.relogio.agora < SITE_VOLTA_EM
 
     def request(self, method, url, **kw):
+        self.sondagens += 1
         self.relogio.agora += 8.0            # connect timeout da checagem de sessao
         if self._fora_do_ar():
             raise p.AutomationError(
                 f"Falha de rede acessando {url}: Connection to www.proeis.rj.gov.br timed out."
             )
-        return None                           # menu abriu
+        # Site respondeu. Sem login feito, mostra a tela de senha (sessao caiu).
+        return "LOGIN" if self.entrou_em is None else None
 
     def reset_session(self):
         pass
@@ -78,7 +81,7 @@ class SiteFalso:
 
 
 # `looks_like_login_page` recebe o soup devolvido pelo request (None aqui).
-p.looks_like_login_page = lambda soup: False
+p.looks_like_login_page = lambda soup: soup == "LOGIN"
 
 ok = True
 
@@ -122,15 +125,17 @@ except p.AutomationError as exc:
 entrou = rel2.agora
 sobrou = JANELA - entrou
 
-print(f"NOVO   : entrou em {entrou:.0f}s com {site2.tentativas_login} tentativas; "
+print(f"NOVO   : entrou em {entrou:.0f}s com {site2.sondagens} sondagens e {site2.tentativas_login} login; "
       f"sobraram {sobrou:.0f}s para marcar")
 print()
 
 check(not erro_novo, f"o jeito novo ENTRA no site (erro='{erro_novo[:60]}')")
 check(site2.entrou_em is not None and site2.entrou_em >= SITE_VOLTA_EM,
       "entrou justamente depois de o site voltar")
-check(site2.tentativas_login > site.tentativas_login,
-      f"insistiu mais que o antigo ({site2.tentativas_login} vs {site.tentativas_login} tentativas)")
+check(site2.sondagens > site.tentativas_login,
+      f"insistiu mais que o antigo ({site2.sondagens} sondagens vs {site.tentativas_login} tentativas)")
+check(site2.tentativas_login == 1,
+      "e so fez login quando o site respondeu (desde 03/12 nao faz login contra site mudo)")
 check(entrou <= janela_login + 30,
       f"entrou dentro da janela de insistencia ({entrou:.0f}s <= {janela_login:.0f}s)")
 check(sobrou >= 60,

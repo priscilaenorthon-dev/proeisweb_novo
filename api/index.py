@@ -527,6 +527,7 @@ _LOG_KEY_PATTERN = re.compile(
     r"|\[tela-vazia\]"
     r"|Evento \d+/\d+ \["
     r"|\[AVISO\]"
+    r"|\[site-travado\]"
     r"|CONTINUA na tela"
     r"|uma marcacao por login"
     r"|15s entre"

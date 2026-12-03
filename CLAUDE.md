@@ -319,6 +319,26 @@ testes de hoje o modo sem espera saiu pior (20,5s e 16 recusas vs 15,9s e 0); el
 Consequência: só a 1ª vaga sai no 1º segundo; a ordem dos eventos passou a importar
 (hoje é ordem de data). **Pendente:** dono decidir critério de prioridade.
 
+### Site travado (03/12) — "não perder a vez com o site travado" (implementado 03/12)
+Depois de marcar 09/12 às 6h00:08, o site parou de responder às 6h00:23 e só respondeu
+~15s (6h03:45–6h04:02) até as 6h10. Nesse tempo o robô trabalhou **só 4 eventos**: cada um
+custava menu×4 (26s) + menu×4 de novo (26s) + uma "recuperação de 60s" que durava ~145s
+(menu×4 + 3 logins × 4 tentativas). **O site estava mudo de verdade — nada garante que
+teria marcado mais naquele dia**; o que mudou foi o desperdício do nosso lado:
+1. Pausa entre tentativas HTTP 2s → 0,5s (`PROEIS_HTTP_RETRY_PAUSE`). Timeouts mantidos
+   (connect 5s, leitura 12s): respostas boas às 6h chegam a levar 9s.
+2. O menu não é mais aberto 3× seguidas (login → `reset_navigation_state` → navegação):
+   o menu recém-carregado é reaproveitado. Menu mudo na limpeza de estado sobe o erro na
+   hora em vez de "continuar mesmo assim" e repetir as 4 tentativas.
+3. `recover_until_ready` virou **sondagem**: 1 tentativa curta no menu por vez
+   (`request(..., _attempts=1)`, pausa `RECOVER_PROBE_PAUSE` 0,5s), **sem refazer login
+   enquanto o site não responde** (`site_nao_respondeu()`: timeout/queda ≠ sessão expirada)
+   e respeitando a janela. Quando o site volta: sessão válida → segue direto; tela de
+   senha → 1 login. Erro HTTP (500) segue o caminho antigo (tenta login).
+Log: linhas `[site-travado] PROEIS nao responde` / `voltou a responder apos Ns` (linhas-chave).
+Teste: `tests/test_site_travado.py`. **Na quinta 10/12 conferir** essas linhas e quantos
+eventos o robô conseguiu trabalhar se o site travar de novo.
+
 ## ⚠️ Robô agendado IGNORA evento sem data — agora com AVISO (corrigido 03/11)
 `_scheduled_run_requests()` (api/index.py) expande `data_evento` por vírgula; **evento
 com data em branco gera ZERO sub-eventos e some da rodada**. No botão **Executar** do
@@ -387,6 +407,7 @@ faturamento (foi o que houve em 08/10: APIs 403, app 503, rodada da quinta perdi
 - `python3 tests/test_espera_15s.py` — espera os 15s do site entre inscrições, sem cliques recusados.
 - `python3 tests/test_varredura_na_espera.py` — a espera de 15s vira varredura; o próximo clique vai para data com vaga.
 - `python3 tests/test_sem_espera.py` — padrão atual: sem esperar 15s entre marcações (decisão do dono).
+- `python3 tests/test_site_travado.py` — site mudo vira sondagem curta, sem login à toa e sem estourar a janela.
 - Dependências não vêm no container:
   `python3 -m pip install -q --break-system-packages beautifulsoup4 requests fastapi pydantic google-cloud-firestore`
   (os 3 primeiros testes só precisam de `beautifulsoup4 requests`; `test_log_recorte` importa `api.index`).

@@ -570,7 +570,9 @@ class ProeisHTTP:
         # normalmente responde em ~40ms, entao timeouts curtos + mais tentativas fazem
         # o bot abandonar conexoes penduradas rapido e re-tentar, em vez de gastar todo
         # o tempo esperando. (Ajustavel por env se precisar.)
-        max_attempts = int(os.getenv("PROEIS_HTTP_ATTEMPTS", "4"))
+        # `_attempts` (por chamada): a sondagem de "o site voltou?" usa 1 tentativa so.
+        _attempts = kwargs.pop("_attempts", None)
+        max_attempts = int(_attempts or os.getenv("PROEIS_HTTP_ATTEMPTS", "4"))
         connect_timeout = int(os.getenv("PROEIS_CONNECT_TIMEOUT", "5"))
         read_timeout = int(os.getenv("PROEIS_READ_TIMEOUT", "12"))
         short_url = url.split("/")[-1] or url
@@ -595,7 +597,9 @@ class ProeisHTTP:
                 last_error = exc
                 if attempt == max_attempts:
                     break
-                wait = 2
+                # 03/12: com o site fora do ar, 2s de pausa entre tentativas eram ~25%
+                # do tempo parado sem nem tentar conectar. Agora 0,5s.
+                wait = float(os.getenv("PROEIS_HTTP_RETRY_PAUSE", "0.5"))
                 _log("HTTP", f"Falha de rede em {short_url}; nova tentativa em {wait}s ({attempt}/{max_attempts}): {exc}")
                 time.sleep(wait)
         raise AutomationError(f"Falha de rede acessando {url}: {last_error}")
@@ -1266,12 +1270,25 @@ class ProeisHTTP:
         """Volta ao menu para limpar estado da sessao antes de proxima navegacao.
         Util para resetar estado quando grupo (convenio/data/cpa) muda entre eventos.
         """
+        menu_filename = MENU_URL.split("/")[-1]
+        if self.soup is not None and self.last_url and menu_filename in self.last_url:
+            # 03/12: depois de um login o menu era aberto 3x seguidas (login, aqui e
+            # na navegacao). Com o site lento cada uma custava 4-9s — e foi justamente
+            # a 2a que travou. O menu recem-carregado ja e o estado limpo.
+            _log("NAV", "Menu ja esta carregado; estado limpo sem nova requisicao.")
+            return
         _log("NAV", "Limpando estado da navegacao: voltando ao menu...")
         try:
-            soup = self.request("GET", MENU_URL)
-            # Nao guarda o soup do menu para forcar re-navegacao na proxima chamada
-            self.soup = None
+            self.request("GET", MENU_URL)
+            # Mantem o menu carregado: a navegacao reaproveita em vez de pedir de novo.
             _log("NAV", "Retornado ao menu com sucesso.")
+        except AutomationError as exc:
+            self.soup = None
+            if site_nao_respondeu(exc):
+                # Antes: "continuando mesmo assim" -> a navegacao repetia as mesmas
+                # 4 tentativas no mesmo menu (+26s parado por evento).
+                raise
+            _log("NAV", f"Nao consegui voltar ao menu: {exc}. Continuando mesmo assim...")
         except Exception as exc:
             _log("NAV", f"Nao consegui voltar ao menu: {exc}. Continuando mesmo assim...")
             self.soup = None
@@ -3106,6 +3123,19 @@ def login_with_retries(client: ProeisHTTP, reason: str, attempts: int = 3) -> No
     raise AutomationError(f"Login falhou apos {attempts} tentativa(s): {last_error}")
 
 
+def site_nao_respondeu(exc: Exception) -> bool:
+    """True quando o site nem respondeu (timeout/conexao recusada/queda).
+
+    Diferente de sessao expirada ou erro HTTP: aqui refazer o login nao adianta
+    (o login bate no mesmo site mudo) e ainda joga fora uma sessao que pode
+    continuar valida quando o site voltar.
+    """
+    message = norm(str(exc))
+    if "falha de rede" not in message:
+        return False
+    return "server error" not in message and "client error" not in message
+
+
 def looks_like_login_page(soup: BeautifulSoup) -> bool:
     text = norm(soup.get_text(" ", strip=True))
     return bool(soup.select_one("#txtSenha") or soup.select_one("#TextCaptcha") or "tipo de acesso" in text)
@@ -3258,19 +3288,52 @@ def recover_until_ready(client: ProeisHTTP, reason: str, window_seconds: int) ->
     attempt = 1
     last_error = ""
     _log("LOGIN", f"{reason}: janela de recuperacao ativada por ate {window_seconds}s.")
+    pausa = float(os.getenv("RECOVER_PROBE_PAUSE", "0.5"))
+    mudo_desde: float | None = None
 
     while True:
+        # Sondagem curta (1 tentativa): enquanto o site nao responde, NAO refaz login.
+        # Em 03/12 cada ciclo era menu (4 tentativas) + 3 logins x 4 tentativas = ~145s
+        # numa "janela de 60s", e quando o site voltou por 15s o robo gastou esses
+        # segundos refazendo um login de que talvez nem precisasse.
         try:
-            ensure_session_ready(client, f"{reason} tentativa {attempt}")
+            soup = client.request("GET", MENU_URL, _attempts=1)
+        except AutomationError as exc:
+            last_error = str(exc)
+            remaining = deadline - time.monotonic()
+            if site_nao_respondeu(exc):
+                if mudo_desde is None:
+                    mudo_desde = time.monotonic()
+                    _log("LOGIN", f"[site-travado] PROEIS nao responde ({exc}). Sondando o menu "
+                                  f"a cada tentativa curta, mantendo a sessao; restam {int(remaining)}s.")
+                if remaining <= 0:
+                    break
+                time.sleep(pausa)
+                attempt += 1
+                continue
+            # O site respondeu, mas com erro (HTTP 500 etc.): caminho antigo, tenta login.
+            soup = None
+        if mudo_desde is not None:
+            _log("LOGIN", f"[site-travado] PROEIS voltou a responder apos "
+                          f"{time.monotonic() - mudo_desde:.0f}s ({attempt} sondagens).")
+            mudo_desde = None
+        try:
+            if soup is None:
+                _log("LOGIN", f"{reason} tentativa {attempt}: menu respondeu com erro; refazendo login.")
+                login_with_retries(client, "Relogin apos falha ao abrir o PROEIS", attempts=1)
+            elif looks_like_login_page(soup):
+                _log("LOGIN", "Sessao caiu ou voltou para a tela de login; refazendo login.")
+                login_with_retries(client, "Relogin por sessao expirada", attempts=1)
+            else:
+                _log("LOGIN", "Sessao validada.")
             return
         except AutomationError as exc:
             last_error = str(exc)
-            remaining = int(deadline - time.monotonic())
+            remaining = deadline - time.monotonic()
             if remaining <= 0:
                 break
-            wait_seconds = min(10, max(2, remaining))
-            _log("LOGIN", f"PROEIS ainda indisponivel/sessao invalida: {exc}. Nova tentativa em {wait_seconds}s; restam {remaining}s.")
-            time.sleep(wait_seconds)
+            _log("LOGIN", f"PROEIS ainda indisponivel/sessao invalida: {exc}. Nova tentativa ja; restam {int(remaining)}s.")
+            time.sleep(pausa)
             attempt += 1
 
     raise AutomationError(f"Nao foi possivel recuperar site/sessao dentro de {window_seconds}s: {last_error}")
