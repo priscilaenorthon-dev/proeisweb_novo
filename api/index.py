@@ -531,6 +531,7 @@ _LOG_KEY_PATTERN = re.compile(
     r"|uma marcacao por login"
     r"|15s entre"
     r"|\[intervalo\]"
+    r"|\[varredura\]"
     r"|Modo de teste"
     r"|aguardar entre inscricoes"
     r"|nao marca mais"

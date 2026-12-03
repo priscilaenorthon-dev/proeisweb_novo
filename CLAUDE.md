@@ -300,6 +300,15 @@ MOTO PATRULHA 05/12 às 10h36:17,7 e RAS SÃO FIDÉLIS 08/12 às 10h36:33,6 (15,
 (0,7s … 19,5s, inclusive 15,1/15,7/16,8/18,7/19,5s) e só entrou aos **20,5s**. Manter a
 sessão NÃO dribla o intervalo e saiu pior que esperar 15,5s com login novo (15,9s, 0
 recusas). Uma amostra de cada; o padrão do robô (espera + relogin) foi mantido.
+**Varredura na espera (pedido do dono, 03/12; testar na quinta 10/12):**
+`scan_pending_during_cooldown()` usa os 15s para consultar (só leitura) as datas dos
+eventos pendentes e loga `[varredura] ... TEM VAGA (N posto(s))` / `sem vaga agora`;
+`run_batch_events` leva o próximo clique para uma data onde a vaga foi vista (com vaga →
+não conferidas → sem vaga), mantendo a ordem de data dentro de cada grupo. Para com 3s de
+folga (`MARK_COOLDOWN_SCAN_MARGIN`); desliga com `MARK_COOLDOWN_SCAN=0`. **Não** ordena por
+escassez de postos (o dono pediu só a varredura). Teste: `tests/test_varredura_na_espera.py`.
+**Na quinta 10/12 conferir:** linhas `[varredura]` e `[intervalo]`, recusas, e em quantos
+segundos saiu cada marcação.
 Consequência: só a 1ª vaga sai no 1º segundo; a ordem dos eventos passou a importar
 (hoje é ordem de data). **Pendente:** dono decidir critério de prioridade.
 
@@ -369,6 +378,7 @@ faturamento (foi o que houve em 08/10: APIs 403, app 503, rodada da quinta perdi
 - `python3 tests/test_clique_recusado.py` — clique recusado repete na mesma tela; captcha inseguro é trocado; imagem fica guardada.
 - `python3 tests/test_uma_marcacao_por_login.py` — reloga após cada marcação; "Ação não permitida" não vira 8 cliques perdidos.
 - `python3 tests/test_espera_15s.py` — espera os 15s do site entre inscrições, sem cliques recusados.
+- `python3 tests/test_varredura_na_espera.py` — a espera de 15s vira varredura; o próximo clique vai para data com vaga.
 - Dependências não vêm no container:
   `python3 -m pip install -q --break-system-packages beautifulsoup4 requests fastapi pydantic google-cloud-firestore`
   (os 3 primeiros testes só precisam de `beautifulsoup4 requests`; `test_log_recorte` importa `api.index`).

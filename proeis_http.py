@@ -3146,6 +3146,73 @@ def is_recoverable_error(exc: AutomationError) -> bool:
     return any(marker in message for marker in markers)
 
 
+def scan_pending_during_cooldown(
+    client: "ProeisHTTP", itens: list[tuple[int, dict[str, Any]]], total: int,
+) -> dict[int, bool]:
+    """Aproveita a espera obrigatoria entre inscricoes para olhar as outras datas.
+
+    Desde 03/12 o site exige 15s entre uma inscricao e a seguinte. Em vez de ficar
+    parado, o robo consulta as datas dos eventos pendentes (so leitura, nenhum
+    clique em 'Eu Vou') e registra onde a vaga existe e com quantos postos. Devolve
+    {indice do evento: tem vaga?} para o lote levar o proximo clique a uma data
+    que tem vaga. Para com folga antes de o intervalo vencer.
+    """
+    if os.getenv("MARK_COOLDOWN_SCAN", "1") not in ("1", "true", "yes"):
+        return {}
+    folga = float(os.getenv("MARK_COOLDOWN_SCAN_MARGIN", "3.0"))
+    falta = getattr(client, "cooldown_until", 0.0) - time.monotonic()
+    if falta <= folga or not itens:
+        return {}
+    vistos: dict[int, bool] = {}
+    paginas: dict[tuple[str, str, str], Any] = {}
+    _log("INFO", f"[varredura] {falta:.1f}s ate poder marcar de novo: conferindo {len(itens)} evento(s) pendente(s) enquanto espero.")
+    try:
+        if getattr(client, "needs_fresh_login", False):
+            try:
+                client.session.cookies.clear()
+            except Exception:
+                pass
+            client.soup = None
+            client.login_flow()
+            client.needs_fresh_login = False
+            client._relogou_desde_marca = True
+        for index, event in itens:
+            if not event.get("data_evento"):
+                continue
+            if client.cooldown_until - time.monotonic() <= folga:
+                _log("INFO", "[varredura] intervalo quase no fim; parando a varredura para preparar o clique.")
+                break
+            group = (event["convenio"], event["data_evento"], event["cpa"])
+            try:
+                if group not in paginas:
+                    client.reset_navigation_state()
+                    client.navigate_to_service_page()
+                    client.fill_filters(event["convenio"], event["data_evento"], event["cpa"], prefer=event["disponivel"])
+                    paginas[group] = client.soup
+                soup = paginas[group]
+                prefer_norm = norm(event["disponivel"])
+                cand = client._same_candidate(
+                    soup, prefer_norm, prefer_norm in {"nao-reserva", "sem-reserva", "normal"},
+                    event["nome_evento"], event["hora_evento"], event["turno"], event["endereco"],
+                )
+            except AutomationError as exc:
+                _log("INFO", f"[varredura] evento {index}/{total} ({event['data_evento']}): nao deu para conferir ({str(exc)[:80]}).")
+                continue
+            if cand is None:
+                vistos[index] = False
+                _log("INFO", f"[varredura] evento {index}/{total} {event['nome_evento']} {event['data_evento']} {event['hora_evento']}: sem vaga agora.")
+            else:
+                vistos[index] = True
+                m = re.search(r"(\d+)\s*-\s*curso", cand.label)
+                postos = f"{m.group(1)} posto(s)" if m else ("reserva" if "reserva" in norm(cand.label) else "postos ?")
+                _log("INFO", f"[varredura] evento {index}/{total} {event['nome_evento']} {event['data_evento']} {event['hora_evento']}: TEM VAGA ({postos}).")
+    except AutomationError as exc:
+        _log("INFO", f"[varredura] interrompida: {str(exc)[:100]}")
+    finally:
+        client.soup = None
+    return vistos
+
+
 def is_no_action_available_error(message: str) -> bool:
     message_norm = norm(message)
     return (
@@ -3453,7 +3520,9 @@ def run_batch_events(
                     event["data_evento"] = ""
 
         next_pending: list[tuple[int, dict[str, Any]]] = []
-        for index, event in pending:
+        fila = list(pending)
+        while fila:
+            index, event = fila.pop(0)
             nome = event.get("nome_evento", "")
             quantidade = 1  # sempre 1 vaga por evento
             event_attempts[index] = event_attempts.get(index, 0) + 1
@@ -3482,6 +3551,21 @@ def run_batch_events(
                 _log("INFO", f"Evento {index} '{nome}': {confirmed_per_event[index]}/{quantidade} marcacao(oes) concluida(s).")
                 if confirmed_per_event[index] < quantidade:
                     next_pending.append((index, event))
+                # Os 15s que o site exige ate a proxima inscricao viram varredura:
+                # olha as outras datas pendentes e ve onde a vaga existe agora.
+                if not dry_run:
+                    vistos = scan_pending_during_cooldown(client, fila + next_pending, len(events))
+                    if vistos and fila:
+                        com = [it for it in fila if vistos.get(it[0]) is True]
+                        sem_info = [it for it in fila if it[0] not in vistos]
+                        sem = [it for it in fila if vistos.get(it[0]) is False]
+                        if com and (sem or sem_info) and fila[0] not in com:
+                            _log(
+                                "INFO",
+                                f"[varredura] proximo clique vai para o evento {com[0][0]}/{len(events)} "
+                                f"({com[0][1]['data_evento']}): a vaga foi vista agora; datas sem vaga ficam para depois.",
+                            )
+                        fila = com + sem_info + sem
                 continue
             if event_ok and dry_run:
                 event_status[index] = "simulado"
