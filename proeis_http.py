@@ -502,6 +502,9 @@ class ProeisHTTP:
         # mesma sessao volta 'Acao nao permitida' ate entrar de novo.
         self.needs_fresh_login = False
         self.last_click_alerts: list[str] = []
+        # Desde 03/12 o site responde "Aguarde 15 segundos para realizar nova
+        # inscricao": instante (time.monotonic) a partir do qual pode clicar de novo.
+        self.cooldown_until = 0.0
         # Registro de todas as vagas que apareceram na operacao (para conferencia
         # posterior de nome/endereco no log do Executar). Deduplicado.
         self.seen_vaga_labels: list[tuple[str, str]] = []
@@ -2120,6 +2123,10 @@ class ProeisHTTP:
         tentativas_tela = max(1, int(os.getenv("CLICK_SAME_PAGE_ATTEMPTS", "4")))
         success = False
         for tentativa in range(1, tentativas_tela + 1):
+            _falta = self.cooldown_until - time.monotonic()
+            if _falta > 0:
+                _log("VAGA", f"Aguardando {_falta:.1f}s para clicar (o site exige 15s entre inscricoes).")
+                time.sleep(_falta)
             _log("VAGA", f"Clicando em 'Eu Vou' (acao={chosen.action})...")
             # Vaga RESERVA exige o checkbox 'Aceita vaga reserva' marcado no clique.
             reserva_vaga = "reserva" in norm(chosen.label)
@@ -2139,6 +2146,9 @@ class ProeisHTTP:
                 self._label_pending_captcha(True, context="clique-aceito")
                 # Esta sessao ja marcou: o proximo clique so entra apos novo login.
                 self.needs_fresh_login = True
+                # E o site exige um intervalo entre inscricoes (mensagem de 03/12:
+                # "Aguarde 15 segundos para realizar nova inscricao").
+                self.cooldown_until = time.monotonic() + float(os.getenv("MARK_COOLDOWN_SECONDS", "15.5"))
                 break
             # Guarda a imagem do captcha deste clique para conferencia posterior.
             self._label_pending_captcha(False, context="clique-recusado")
@@ -2148,11 +2158,24 @@ class ProeisHTTP:
                 # recusados, todos numa sessao que ja tinha marcado; captcha certo
                 # nao muda nada). Insistir na mesma tela so queima tempo: relogar.
                 self.needs_fresh_login = True
-                _log(
-                    "VAGA",
-                    "Site respondeu 'Acao nao permitida': esta sessao nao marca mais. "
-                    "Vou refazer o login e tentar de novo, sem insistir nesta tela.",
-                )
+                if any("aguarde" in norm(a) and "segundo" in norm(a) for a in self.last_click_alerts):
+                    # O site esta contando o intervalo entre inscricoes. Se nao sabemos
+                    # quando ele vence (marcacao feita fora desta rodada), espera um
+                    # pouco antes de tentar de novo em vez de martelar cliques.
+                    agora = time.monotonic()
+                    if self.cooldown_until <= agora:
+                        self.cooldown_until = agora + float(os.getenv("MARK_COOLDOWN_RETRY_SECONDS", "3"))
+                    _log(
+                        "VAGA",
+                        f"Site pediu para aguardar entre inscricoes; proximo clique em "
+                        f"{max(0.0, self.cooldown_until - agora):.1f}s.",
+                    )
+                else:
+                    _log(
+                        "VAGA",
+                        "Site respondeu 'Acao nao permitida': esta sessao nao marca mais. "
+                        "Vou refazer o login e tentar de novo, sem insistir nesta tela.",
+                    )
                 break
             if tentativa == tentativas_tela:
                 break
@@ -3214,6 +3237,21 @@ def run_one_batch_event(
                 client.needs_fresh_login = False
                 last_group = ("", "", "")
                 relogou = True
+            # Intervalo obrigatorio entre inscricoes (03/12: "Aguarde 15 segundos para
+            # realizar nova inscricao"). Clicar antes so gera recusa — naquela quinta
+            # foram 5 cliques perdidos em 7s e as vagas de 10/12 e 11/12 se foram.
+            # Espera aqui quase tudo e deixa ~1,2s para abrir a tela ja na hora certa.
+            _falta = getattr(client, "cooldown_until", 0.0) - time.monotonic()
+            _folga = float(os.getenv("MARK_COOLDOWN_PREP_SECONDS", "1.2"))
+            if _falta > _folga:
+                _log(
+                    "INFO",
+                    f"Aguardando {_falta - _folga:.1f}s antes do evento {index}/{total}: o site "
+                    f"exige 15s entre uma inscricao e a seguinte.",
+                )
+                time.sleep(_falta - _folga)
+                client.soup = None
+                last_group = ("", "", "")
             # Alterna: retry rapido (tela nova) e, a cada 3a tentativa, sessao nova.
             if attempt > 1 and (attempt % 3 != 0 or relogou):
                 _log("INFO", f"Regra 1: retry imediato do evento {index}/{total} apos clique sem confirmacao.")

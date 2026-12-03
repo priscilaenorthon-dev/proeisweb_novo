@@ -526,6 +526,8 @@ _LOG_KEY_PATTERN = re.compile(
     r"|\[AVISO\]"
     r"|CONTINUA na tela"
     r"|uma marcacao por login"
+    r"|15s entre"
+    r"|aguardar entre inscricoes"
     r"|nao marca mais"
     r"|confianca baixa"
     r"|\[teste-captcha\]"
@@ -1462,7 +1464,9 @@ async def run_scheduled(request: Request):
     threading.Thread(target=_run_safe, daemon=True).start()
 
     # Segura a requisicao ate o batch terminar (CPU ativa) com teto de seguranca.
-    max_wait = window + 120
+    # Folga maior: em 03/12 um login travado fez a rodada passar de window+120s, a
+    # resposta saiu antes do fim e o log nunca foi gravado (CPU so roda com requisicao).
+    max_wait = window + 420
     waited = 0.0
     while not run.done.is_set() and waited < max_wait:
         await asyncio.sleep(1.0)
