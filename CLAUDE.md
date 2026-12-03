@@ -309,6 +309,13 @@ folga (`MARK_COOLDOWN_SCAN_MARGIN`); desliga com `MARK_COOLDOWN_SCAN=0`. **Não*
 escassez de postos (o dono pediu só a varredura). Teste: `tests/test_varredura_na_espera.py`.
 **Na quinta 10/12 conferir:** linhas `[varredura]` e `[intervalo]`, recusas, e em quantos
 segundos saiu cada marcação.
+📌 **DECISÃO DO DONO (03/12, depois dos testes): RETIRAR a espera de 15s — "quero que
+seja igual antigamente".** Padrão agora: `MARK_COOLDOWN_SECONDS=0` e
+`MARK_COOLDOWN_RETRY_SECONDS=0` → o robô clica direto na próxima vaga e insiste até o site
+aceitar; sem espera, a varredura não roda. O login novo após cada marcação foi mantido.
+A espera + varredura continuam no código como opção (`MARK_COOLDOWN_SECONDS=15.5`), mas
+**não religar sem o dono pedir**. Teste: `tests/test_sem_espera.py`. Eu avisei que nos
+testes de hoje o modo sem espera saiu pior (20,5s e 16 recusas vs 15,9s e 0); ele manteve.
 Consequência: só a 1ª vaga sai no 1º segundo; a ordem dos eventos passou a importar
 (hoje é ordem de data). **Pendente:** dono decidir critério de prioridade.
 
@@ -379,6 +386,7 @@ faturamento (foi o que houve em 08/10: APIs 403, app 503, rodada da quinta perdi
 - `python3 tests/test_uma_marcacao_por_login.py` — reloga após cada marcação; "Ação não permitida" não vira 8 cliques perdidos.
 - `python3 tests/test_espera_15s.py` — espera os 15s do site entre inscrições, sem cliques recusados.
 - `python3 tests/test_varredura_na_espera.py` — a espera de 15s vira varredura; o próximo clique vai para data com vaga.
+- `python3 tests/test_sem_espera.py` — padrão atual: sem esperar 15s entre marcações (decisão do dono).
 - Dependências não vêm no container:
   `python3 -m pip install -q --break-system-packages beautifulsoup4 requests fastapi pydantic google-cloud-firestore`
   (os 3 primeiros testes só precisam de `beautifulsoup4 requests`; `test_log_recorte` importa `api.index`).

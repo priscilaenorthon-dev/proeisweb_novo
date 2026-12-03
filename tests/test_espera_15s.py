@@ -9,6 +9,9 @@ segunda vaga so entrou 25s depois da primeira.
 import os
 import sys
 
+# A espera e opcional (padrao desligado desde 03/12); aqui ela e ligada para o teste.
+os.environ["MARK_COOLDOWN_SECONDS"] = "15.5"
+os.environ["MARK_COOLDOWN_RETRY_SECONDS"] = "3"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bs4 import BeautifulSoup  # noqa: E402
 import proeis_http as p  # noqa: E402

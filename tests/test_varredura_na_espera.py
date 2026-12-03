@@ -10,6 +10,9 @@ import sys
 
 os.environ["BATCH_DEAD_ANCHOR_6H"] = "0"
 os.environ["BATCH_DEAD_GRACE_SECONDS"] = "9999"   # nada de corte de data morta neste teste
+# A espera e opcional (padrao desligado desde 03/12); aqui ela e ligada para o teste.
+os.environ["MARK_COOLDOWN_SECONDS"] = "15.5"
+os.environ["MARK_COOLDOWN_RETRY_SECONDS"] = "3"
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from bs4 import BeautifulSoup  # noqa: E402
 import proeis_http as p  # noqa: E402

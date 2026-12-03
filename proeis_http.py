@@ -2176,7 +2176,7 @@ class ProeisHTTP:
                     # pouco antes de tentar de novo em vez de martelar cliques.
                     agora = time.monotonic()
                     if self.cooldown_until <= agora:
-                        self.cooldown_until = agora + float(os.getenv("MARK_COOLDOWN_RETRY_SECONDS", "3"))
+                        self.cooldown_until = agora + float(os.getenv("MARK_COOLDOWN_RETRY_SECONDS", "0"))
                     _log(
                         "VAGA",
                         f"Site pediu para aguardar entre inscricoes; proximo clique em "
@@ -2231,7 +2231,10 @@ class ProeisHTTP:
     def _cooldown_segundos(self) -> float:
         if self.mark_cooldown_seconds is not None:
             return float(self.mark_cooldown_seconds)
-        return float(os.getenv("MARK_COOLDOWN_SECONDS", "15.5"))
+        # Padrao 0 = SEM espera (decisao do dono em 03/12: "igual antigamente", o robo
+        # clica direto e insiste ate o site aceitar). MARK_COOLDOWN_SECONDS=15.5
+        # religa a espera e, com ela, a varredura das outras datas.
+        return float(os.getenv("MARK_COOLDOWN_SECONDS", "0"))
 
     def _same_candidate(
         self, soup: BeautifulSoup, prefer_norm: str, titular_only: bool,
