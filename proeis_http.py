@@ -3276,7 +3276,10 @@ def run_one_batch_event(
                 client.soup = None
                 last_group = ("", "", "")
             # Alterna: retry rapido (tela nova) e, a cada 3a tentativa, sessao nova.
-            if attempt > 1 and (attempt % 3 != 0 or relogou):
+            # No modo de teste "mesma sessao" (relogin_after_mark=False) a Regra 2
+            # tambem fica desligada, senao o login da 3a tentativa contamina a medida.
+            _sem_relogin = getattr(client, "relogin_after_mark", None) is False
+            if attempt > 1 and (attempt % 3 != 0 or relogou or _sem_relogin):
                 _log("INFO", f"Regra 1: retry imediato do evento {index}/{total} apos clique sem confirmacao.")
                 client.soup = None
                 last_group = ("", "", "")
