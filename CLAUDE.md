@@ -277,6 +277,26 @@ de marcados; outras recusas seguem repetindo. Teste: `tests/test_uma_marcacao_po
 (4 vagas = 4 cliques, 0 recusas, 3 logins). **Conferir na quinta 26/11** se as recusas
 sumiram e em quantos segundos saíram as marcações.
 
+### Rodada de 03/12 — regra nova do site: 15 SEGUNDOS entre inscrições
+Robô das 6h: marcou **MOTO PATRULHA 09/12 titular (6h00:08)**; 10/12 e 11/12 apareceram e
+levaram 5 recusas em 7s (com relogin antes de cada clique); depois o site travou (login de
+60s), a rodada passou de window+120s e **o log não foi gravado** (reconstruído pelo Cloud
+Logging). Rodada manual do dono às 7h18 (reserva): 12/12 e 13/12, a segunda só 25s depois.
+**O site passou a responder `Aguarde 15 segundos para realizar nova inscrição.`** (junto do
+`Ação não permitida`; a mensagem não existia em 12/11 nem 19/11). **A conclusão de 19/11
+("uma marcação por login") estava errada/ficou obsoleta: o que conta é o tempo.** Recusas
+não reiniciam o prazo (aceito 13,6s após a última recusa).
+**Correção (03/12):** `ProeisHTTP.cooldown_until` armado ao confirmar (env
+`MARK_COOLDOWN_SECONDS`, 15.5); `run_one_batch_event` espera quase tudo antes de abrir a
+tela (`MARK_COOLDOWN_PREP_SECONDS`, 1.2) e `choose_target_event` espera o resto colado no
+clique; mensagem "Aguarde..." sem prazo conhecido → espaça 3s (`MARK_COOLDOWN_RETRY_SECONDS`).
+O relogin após marcar foi mantido (custa 0,3s dentro da espera). Handler do robô agendado
+segura a requisição por `window+420s`. Teste: `tests/test_espera_15s.py`.
+**Teste real autorizado pelo dono (03/12 10h36):** 2 reservas marcadas, 0 recusas —
+MOTO PATRULHA 05/12 às 10h36:17,7 e RAS SÃO FIDÉLIS 08/12 às 10h36:33,6 (15,9s depois).
+Consequência: só a 1ª vaga sai no 1º segundo; a ordem dos eventos passou a importar
+(hoje é ordem de data). **Pendente:** dono decidir critério de prioridade.
+
 ## ⚠️ Robô agendado IGNORA evento sem data — agora com AVISO (corrigido 03/11)
 `_scheduled_run_requests()` (api/index.py) expande `data_evento` por vírgula; **evento
 com data em branco gera ZERO sub-eventos e some da rodada**. No botão **Executar** do
@@ -342,6 +362,7 @@ faturamento (foi o que houve em 08/10: APIs 403, app 503, rodada da quinta perdi
 - `python3 tests/test_login_insiste.py` — login insiste até o site voltar em vez de matar a rodada.
 - `python3 tests/test_clique_recusado.py` — clique recusado repete na mesma tela; captcha inseguro é trocado; imagem fica guardada.
 - `python3 tests/test_uma_marcacao_por_login.py` — reloga após cada marcação; "Ação não permitida" não vira 8 cliques perdidos.
+- `python3 tests/test_espera_15s.py` — espera os 15s do site entre inscrições, sem cliques recusados.
 - Dependências não vêm no container:
   `python3 -m pip install -q --break-system-packages beautifulsoup4 requests fastapi pydantic google-cloud-firestore`
   (os 3 primeiros testes só precisam de `beautifulsoup4 requests`; `test_log_recorte` importa `api.index`).
