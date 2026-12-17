@@ -339,6 +339,26 @@ Log: linhas `[site-travado] PROEIS nao responde` / `voltou a responder apos Ns` 
 Teste: `tests/test_site_travado.py`. **Na quinta 10/12 conferir** essas linhas e quantos
 eventos o robô conseguiu trabalhar se o site travar de novo.
 
+### Rodada de 10/12 — 0 marcadas (site sem conexão 5h55–6h06) e rodada até as 7h (16/12)
+10/12: site saudável às 5h52, **connect timeout das 5h55 até o robô desistir às 6h06** (86
+sondagens). Não se sabe quando voltou (ninguém tentou entre 6h06 e 8h12). 3ª quinta com a
+conexão morrendo ~5h55 — sobrecarga geral ou bloqueio do IP do Cloud Run, **não provado**.
+Testes de 11/12 (reservas, autorizados): com relogin, 11 recusas e aceite aos 15,6s — a regra
+dos 15s é do SITE. **Marcar numa data faz o site esconder as outras vagas daquela data**
+(lista volta vazia): reserva de teste bloqueia titular do mesmo dia.
+📌 **Pedido do dono (16/12): robô insistindo até as 7h.** Implementado:
+- `SCHEDULED_BATCH_WINDOW` padrão 600 → **3720s** (5h58 → 7h00). Início segue 5h58 (precisa
+  estar logado às 6h00:00).
+- `run_batch_events(..., persist_until_deadline=True)` no robô agendado: datas cortadas
+  voltam SEMPRE (sem teto de 3), com pausa `BATCH_PERSIST_PAUSE_SECONDS` (5s) entre as voltas.
+  Sem isso a fila esvaziava ~6h05 e a rodada acabava.
+- Cloud Run corta requisição em 1800s e só dá CPU com requisição aberta: cada chamada segura
+  no máx. `SCHEDULED_HOLD_SECONDS` (1500) e devolve `em-andamento`; jobs novos do Scheduler
+  **`proeis-robo-quinta-attach-6h20` e `-6h42`** chamam `/api/run-scheduled?attach=1`, que só
+  se pendura na rodada em andamento (nunca inicia outra; sem rodada → `nada-rodando`).
+Teste: `tests/test_rodada_ate_7h.py`. **Conferir na 1ª quinta:** se o log foi gravado às ~7h
+e se as chamadas attach responderam (Cloud Logging).
+
 ## ⚠️ Robô agendado IGNORA evento sem data — agora com AVISO (corrigido 03/11)
 `_scheduled_run_requests()` (api/index.py) expande `data_evento` por vírgula; **evento
 com data em branco gera ZERO sub-eventos e some da rodada**. No botão **Executar** do
@@ -408,6 +428,7 @@ faturamento (foi o que houve em 08/10: APIs 403, app 503, rodada da quinta perdi
 - `python3 tests/test_varredura_na_espera.py` — a espera de 15s vira varredura; o próximo clique vai para data com vaga.
 - `python3 tests/test_sem_espera.py` — padrão atual: sem esperar 15s entre marcações (decisão do dono).
 - `python3 tests/test_site_travado.py` — site mudo vira sondagem curta, sem login à toa e sem estourar a janela.
+- `python3 tests/test_rodada_ate_7h.py` — rodada de 1h não encerra cedo e pega vaga publicada 40 min depois.
 - Dependências não vêm no container:
   `python3 -m pip install -q --break-system-packages beautifulsoup4 requests fastapi pydantic google-cloud-firestore`
   (os 3 primeiros testes só precisam de `beautifulsoup4 requests`; `test_log_recorte` importa `api.index`).

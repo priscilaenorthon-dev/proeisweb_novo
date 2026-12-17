@@ -1354,7 +1354,36 @@ async def run_scheduled(request: Request):
     if dry_run:
         window = max(30, int(os.getenv("SCHEDULED_DRY_WINDOW", "45")))
     else:
-        window = max(60, int(os.getenv("SCHEDULED_BATCH_WINDOW", "600")))
+        # 16/12 (pedido do dono): insistir ate as 7h. Dispara 5h58 -> 3720s = 7h00.
+        window = max(60, int(os.getenv("SCHEDULED_BATCH_WINDOW", "3720")))
+
+    # O Cloud Run corta cada requisicao em 1800s e so da CPU enquanto ha requisicao
+    # aberta. Para a rodada de 1h, cada chamada segura no maximo SCHEDULED_HOLD_SECONDS
+    # e o Scheduler manda chamadas "?attach=1" (6h20, 6h42) que so se penduram na
+    # rodada em andamento, mantendo a CPU ligada ate o fim. attach nunca inicia rodada.
+    hold = max(60, int(os.getenv("SCHEDULED_HOLD_SECONDS", "1500")))
+    attach_only = request.query_params.get("attach", "") in ("1", "true", "yes")
+
+    async def _segurar(r: "_BatchRun", limite: float) -> None:
+        waited = 0.0
+        while not r.done.is_set() and waited < limite:
+            await asyncio.sleep(1.0)
+            waited += 1.0
+
+    with _batch_guard:
+        active = _current_batch.get("run")
+        em_andamento = active is not None and not active.done.is_set()
+    if em_andamento:
+        if attach_only:
+            await _segurar(active, hold)
+        return {"ok": True, "op_id": active.op_id,
+                "status": active.result["status"] if active.done.is_set() else "ja-rodando",
+                "confirmed": active.result.get("confirmed", 0),
+                "total": active.result.get("total", 0),
+                "message": "" if attach_only else "Ja existe um batch em andamento; nada iniciado."}
+    if attach_only:
+        return {"ok": True, "status": "nada-rodando", "confirmed": 0, "total": 0,
+                "message": "Nenhuma rodada em andamento; attach nao inicia rodada."}
 
     with _batch_guard:
         active = _current_batch.get("run")
@@ -1431,6 +1460,7 @@ async def run_scheduled(request: Request):
                 client, events, dry_run=dry_run, scan_rounds=1,
                 recovery_window_seconds=_rec_window, batch_window_seconds=_restante,
                 batch_repeat_pause_seconds=1, batch_max_no_action_rounds=0,
+                persist_until_deadline=not dry_run,
             )
             perf["batch_ms"] = int((time.monotonic() - t_batch) * 1000)
             print(f"[PERF] batch_ms={perf['batch_ms']}")
@@ -1480,12 +1510,11 @@ async def run_scheduled(request: Request):
     # Segura a requisicao ate o batch terminar (CPU ativa) com teto de seguranca.
     # Folga maior: em 03/12 um login travado fez a rodada passar de window+120s, a
     # resposta saiu antes do fim e o log nunca foi gravado (CPU so roda com requisicao).
-    max_wait = window + 420
-    waited = 0.0
-    while not run.done.is_set() and waited < max_wait:
-        await asyncio.sleep(1.0)
-        waited += 1.0
-    return {"ok": True, "op_id": op_id, "status": result["status"],
+    # Nunca alem de `hold` (limite de 1800s do Cloud Run): depois disso quem mantem
+    # a CPU ligada sao as chamadas ?attach=1.
+    await _segurar(run, min(window + 420, hold))
+    return {"ok": True, "op_id": op_id,
+            "status": result["status"] if run.done.is_set() else "em-andamento",
             "confirmed": result["confirmed"], "total": result["total"],
             "message": result.get("message", ""), "perf": perf}
 

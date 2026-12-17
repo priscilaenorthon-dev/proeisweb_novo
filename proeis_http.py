@@ -3509,6 +3509,7 @@ def run_batch_events(
     batch_window_seconds: int = 0,
     batch_repeat_pause_seconds: int = 30,
     batch_max_no_action_rounds: int = 2,
+    persist_until_deadline: bool = False,
 ) -> int:
     _log("INFO", f"=== FASE 2: Marcacao agrupada ({len(events)} combinacao(oes)) ===")
     confirmed_total = 0
@@ -3551,6 +3552,13 @@ def run_batch_events(
     # ~6h03 — apareceu depois no site e ninguem voltou para pegar.
     dropped: dict[int, dict[str, Any]] = {}
     revive_max = max(0, int(os.getenv("BATCH_DEAD_REVIVE_MAX", "3")))
+    # Rodada longa (robo das 6h ate as 7h, pedido do dono em 16/12): sem isto a fila
+    # esvaziava ~6h05 (todas as datas cortadas, 3 re-admissoes gastas) e a rodada
+    # acabava 55 minutos antes do fim. Agora as datas voltam sempre, com uma pausa
+    # entre as voltas para nao martelar o site a hora inteira.
+    persist_pause = max(0.0, float(os.getenv("BATCH_PERSIST_PAUSE_SECONDS", "5")))
+    if persist_until_deadline:
+        revive_max = 10 ** 9
     revive_min_remaining = max(0, int(os.getenv("BATCH_DEAD_REVIVE_MIN_REMAINING", "60")))
     revives_done = 0
     # Eventos cuja vaga JA apareceu de verdade (clicamos 'Eu Vou'). Nunca podem ser
@@ -3763,6 +3771,8 @@ def run_batch_events(
             and all(is_empty_page_error(event_last_error.get(i, "")) for i, _ in pending)
         ):
             revives_done += 1
+            if persist_until_deadline and not pending and persist_pause > 0:
+                time.sleep(min(persist_pause, max(0, remaining_now)))
             voltando = sorted(dropped.items())
             for index, _event in voltando:
                 dead_rounds[index] = 0
@@ -3772,7 +3782,7 @@ def run_batch_events(
             _log(
                 "INFO",
                 f"Re-admitindo {len(voltando)} data(s) descartada(s) na fila "
-                f"(re-admissao {revives_done}/{revive_max}): restam {remaining_now}s de "
+                f"(re-admissao {revives_done}{'' if persist_until_deadline else f'/{revive_max}'}): restam {remaining_now}s de "
                 f"janela e os pendentes estao travados em tela vazia. A vaga pode ter "
                 f"sido publicada depois do corte.",
             )
