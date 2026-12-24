@@ -3561,6 +3561,12 @@ def run_batch_events(
         revive_max = 10 ** 9
     revive_min_remaining = max(0, int(os.getenv("BATCH_DEAD_REVIVE_MIN_REMAINING", "60")))
     revives_done = 0
+    # 17/12: na 1a rodada de 1h as datas 22, 26 e 27/12 foram cortadas ~6h05 e NUNCA
+    # voltaram: a re-admissao so disparava com a fila vazia/travada, e a fila ficou a
+    # hora inteira ocupada com duas outras datas (297 tentativas cada). Na rodada longa
+    # as datas cortadas agora voltam por tempo, com a fila ocupada ou nao.
+    persist_readmit_every = max(5.0, float(os.getenv("BATCH_PERSIST_READMIT_SECONDS", "90")))
+    last_readmit = time.monotonic()
     # Eventos cuja vaga JA apareceu de verdade (clicamos 'Eu Vou'). Nunca podem ser
     # descartados como "data morta": a vaga existe, o site e que recusou.
     seen_alive: set[int] = set()
@@ -3768,9 +3774,14 @@ def run_batch_events(
             dropped
             and revives_done < revive_max
             and remaining_now >= revive_min_remaining
-            and all(is_empty_page_error(event_last_error.get(i, "")) for i, _ in pending)
+            and (
+                all(is_empty_page_error(event_last_error.get(i, "")) for i, _ in pending)
+                or (persist_until_deadline
+                    and time.monotonic() - last_readmit >= persist_readmit_every)
+            )
         ):
             revives_done += 1
+            last_readmit = time.monotonic()
             if persist_until_deadline and not pending and persist_pause > 0:
                 time.sleep(min(persist_pause, max(0, remaining_now)))
             voltando = sorted(dropped.items())

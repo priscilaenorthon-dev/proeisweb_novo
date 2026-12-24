@@ -100,6 +100,55 @@ check(voltas > 3, f"as datas cortadas voltam sempre, nao so 3 vezes ({voltas} vo
 por_min = sum(ch1.values()) / (fim1 / 60)
 check(por_min <= 30, f"ritmo contido: {por_min:.0f} consultas/minuto (pausa de 5s entre as voltas)")
 
+# ─── 17/12: fila ocupada nao pode impedir a volta das datas cortadas ─────────
+# D fica a hora inteira "com vaga vista" (nunca e cortada, como 23/12 naquele dia);
+# E e cortada cedo e publica a vaga aos 30 minutos.
+def rodar_fila_ocupada():
+    rel = Relogio()
+    p.time = rel
+    chamadas = {"D": 0, "E": 0}
+    marcou = []
+
+    def fake(client, event, index, total, dry_run, scan_rounds,
+             recovery_window_seconds, last_group, known_alive=False):
+        rel.agora += 1.5
+        nome = event["nome_evento"]
+        chamadas[nome] += 1
+        if nome == "D":
+            return True, False, ("", "", ""), "Clique executado, mas o site nao confirmou a marcacao."
+        if rel.agora >= 1800:
+            marcou.append(rel.agora)
+            return True, True, ("", "", ""), ""
+        return True, False, ("", "", ""), ERRO_SEM_PLANTAO
+
+    p.run_one_batch_event = fake
+    log = []
+    p._log = lambda tag, msg="": log.append(f"{tag}|{msg}")
+
+    class C:
+        seen_vaga_labels = []
+
+    def ev(nome, data):
+        return {"nome_evento": nome, "convenio": "08 BPM - RAS", "cpa": "8o BPM - 6o CPA",
+                "data_evento": data, "hora_evento": "", "turno": "", "endereco": "",
+                "disponivel": "nao-reserva"}
+    conf = p.run_batch_events(
+        client=C(), events=[ev("D", "2026-12-23"), ev("E", "2026-12-26")],
+        dry_run=False, scan_rounds=1, batch_window_seconds=int(JANELA),
+        batch_repeat_pause_seconds=1, batch_max_no_action_rounds=0,
+        persist_until_deadline=True,
+    )
+    return conf, chamadas, marcou, "\n".join(log)
+
+
+conf2, ch2, marcou2, txt2 = rodar_fila_ocupada()
+print(f"FILA OCUPADA: confirmadas={conf2}, chamadas={ch2}")
+check("descartado da fila" in txt2, "E foi cortada cedo (cenario de 17/12 reproduzido)")
+check(conf2 == 1 and marcou2, "E voltou para a fila mesmo com D ocupando a rodada, e foi marcada")
+check(marcou2 and marcou2[0] - 1800 <= 100,
+      f"em ate ~90s depois de a vaga aparecer ({(marcou2[0] - 1800) if marcou2 else -1:.0f}s)")
+check(ch2["E"] >= 30, f"E foi consultada a hora inteira ({ch2['E']} vezes; em 17/12 foram 7)")
+
 print()
 print("=== RESULTADO:", "TODOS OS TESTES PASSARAM ===" if ok else "HOUVE FALHA ===")
 sys.exit(0 if ok else 1)

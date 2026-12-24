@@ -359,6 +359,17 @@ dos 15s é do SITE. **Marcar numa data faz o site esconder as outras vagas daque
 Teste: `tests/test_rodada_ate_7h.py`. **Conferir na 1ª quinta:** se o log foi gravado às ~7h
 e se as chamadas attach responderam (Cloud Logging).
 
+### Rodada de 17/12 — 2 titular (1ª rodada de 1h) e correção da volta das datas (23/12)
+Marcou **MOTO PATRULHA 21/12 13h (6h00:09)** e **RAS SÃO FIDÉLIS 25/12 6h (6h04:39)**, esta
+logo após o site voltar de 46s fora. Rodou até 7h00:19, log gravado, attach 6h20/6h42 OK.
+Site caiu e voltou 12 vezes; 6 recusas "Aguarde 15 segundos" após a 1ª vaga.
+**Falha:** 22, 26 e 27/12 foram cortadas ~6h05 e nunca voltaram (0 `Re-admitindo`): a volta
+só disparava com fila vazia/travada em tela vazia, e a fila ficou ocupada com 23 e 24/12
+(297 tentativas cada). **Correção (23/12):** na rodada longa as datas cortadas voltam por
+tempo, a cada `BATCH_PERSIST_READMIT_SECONDS` (90s), com a fila ocupada ou não.
+Em 23/12 a lista oficial de marcados estava VAZIA (a 25/12 titular sumiu) — causa não
+apurada (dono apagou? lista só mostra o que o site quer?). Mesmo padrão de 04–06/12.
+
 ## ⚠️ Robô agendado IGNORA evento sem data — agora com AVISO (corrigido 03/11)
 `_scheduled_run_requests()` (api/index.py) expande `data_evento` por vírgula; **evento
 com data em branco gera ZERO sub-eventos e some da rodada**. No botão **Executar** do
