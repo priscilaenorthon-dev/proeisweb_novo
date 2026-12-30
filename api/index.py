@@ -1519,6 +1519,86 @@ async def run_scheduled(request: Request):
             "message": result.get("message", ""), "perf": perf}
 
 
+@app.post("/api/diag-nav")
+async def diag_nav(request: Request):
+    """Diagnostico (protegido pelo segredo do agendador): executa passos de navegacao
+    no PROEIS numa unica sessao e devolve um RESUMO de cada pagina (links, botoes,
+    campos, alertas). Serve para mapear telas que o robo ainda nao conhece.
+    Passos: {"get": url_relativa} | {"postback": alvo, "arg": ""} |
+            {"submit": nome_do_botao, "fields": {...}, "captcha": bool}."""
+    secret = os.getenv("SCHEDULER_SECRET", "")
+    if not secret or request.headers.get("X-Scheduler-Secret", "") != secret:
+        raise HTTPException(status_code=403, detail="Segredo invalido.")
+    load_env_file()
+    body = await request.json()
+    steps = body.get("steps", [])
+    max_text = int(body.get("max_text", 1500))
+
+    def resumo(soup, client) -> dict[str, Any]:
+        txt = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
+        out: dict[str, Any] = {"url": client.last_url, "texto": txt[:max_text]}
+        out["links"] = [
+            {"t": (a.get_text(" ", strip=True) or a.get("title") or "")[:60], "id": a.get("id", ""),
+             "href": (a.get("href") or "")[:140]}
+            for a in soup.select("a[href]")][:80]
+        out["botoes"] = [
+            {"name": i.get("name", ""), "id": i.get("id", ""), "type": i.get("type", ""),
+             "value": (i.get("value") or i.get_text(" ", strip=True) or "")[:50],
+             "onclick": (i.get("onclick") or "")[:140], "src": (i.get("src") or "")[:80]}
+            for i in soup.select("input[type=submit],input[type=button],input[type=image],button")][:80]
+        out["campos"] = [
+            {"name": i.get("name", ""), "type": i.get("type", i.name),
+             "value": (i.get("value") or "")[:40] if "VIEWSTATE" not in (i.get("name") or "")
+             and "VALIDATION" not in (i.get("name") or "") else "(omitido)"}
+            for i in soup.select("input[name]:not([type=submit]):not([type=button]):not([type=image]),select[name],textarea[name]")][:60]
+        out["selects"] = [
+            {"name": sel.get("name", ""), "n": len(sel.select("option")),
+             "opcoes": [(o.get("value", ""), o.get_text(" ", strip=True)[:60]) for o in sel.select("option")][:25]}
+            for sel in soup.select("select[name]")][:10]
+        out["textareas"] = [{"id": t.get("id", ""), "txt": t.get_text("\n", strip=True)[:1200]} for t in soup.select("textarea")][:5]
+        out["alertas"] = re.findall(r"alert\((['\"])(.*?)\1\)", str(soup))[:6]
+        out["tabelas"] = [
+            {"id": t.get("id", ""), "linhas": len(t.select("tr")),
+             "amostra": [re.sub(r"\s+", " ", tr.get_text(" ", strip=True))[:160] for tr in t.select("tr")[:8]]}
+            for t in soup.select("table[id]")][:8]
+        return out
+
+    def _run() -> list[dict[str, Any]]:
+        res: list[dict[str, Any]] = []
+        _account_enter()
+        try:
+            with _env_lock:
+                client = ProeisHTTP(login=os.getenv("PROEIS_LOGIN", ""), password=os.getenv("PROEIS_PASSWORD", ""),
+                                    gemini_api_key=os.getenv("GEMINI_API_KEY", ""))
+            if not _try_restore_session(client):
+                login_with_retries(client, "diag-nav")
+            for st in steps:
+                try:
+                    if "get" in st:
+                        soup = client.request("GET", st["get"] if st["get"].startswith("http") else "https://www.proeis.rj.gov.br/" + st["get"].lstrip("/"))
+                    elif "postback" in st:
+                        soup = client.postback(st["postback"], st.get("arg", ""))
+                    elif "submit" in st:
+                        payload = client.form_payload()
+                        payload.update(st.get("fields", {}))
+                        if st.get("captcha"):
+                            client.fill_page_captcha(client.require_soup(), payload)
+                        if st["submit"]:
+                            payload[st["submit"]] = st.get("value", "")
+                        soup = client.post_form(payload)
+                    else:
+                        res.append({"erro": "passo desconhecido"}); break
+                    res.append(resumo(soup, client))
+                except Exception as exc:  # noqa: BLE001
+                    res.append({"erro": f"{type(exc).__name__}: {exc}"[:400]}); break
+            _resave_current_session(client)
+        finally:
+            _account_exit()
+        return res
+
+    return {"ok": True, "passos": await asyncio.get_event_loop().run_in_executor(None, _run)}
+
+
 @app.post("/api/list-vagas")
 async def list_vagas(body: ListVagasRequest):
     load_env_file()
