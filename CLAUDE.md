@@ -370,6 +370,23 @@ tempo, a cada `BATCH_PERSIST_READMIT_SECONDS` (90s), com a fila ocupada ou não.
 Em 23/12 a lista oficial de marcados estava VAZIA (a 25/12 titular sumiu) — causa não
 apurada (dono apagou? lista só mostra o que o site quer?). Mesmo padrão de 04–06/12.
 
+### ⚠️ 30/12 — `/api/run-batch-fast` NÃO tem modo ensaio; como CANCELAR inscrição
+- **`/api/run-batch-fast` ignora `dry_run`** (chama `run_batch_events(dry_run=False)`). Em 30/12
+  um "ensaio" por ali marcou de verdade uma RESERVA (MOTO PATRULHA 30/12 13h). **Ensaio só
+  existe em `/api/run-scheduled?dry=1`.** Nunca usar run-batch-fast para testar sem autorização
+  de marcar.
+- **Cancelar inscrição (mapeado e usado em 30/12, a pedido do dono):** menu → postback
+  `btnEscala` (`FrmVoluntarioInscricoesConsultar.aspx`) → `btnConsultar` com `ddlConvenio=54`
+  + `txtDtEvento=dd/mm/aaaa` (carrega `ddlEvento`) → `btnConsultar` de novo com `ddlEvento=<id>`
+  → grade `grdInscricoes`, postback `Delete$<linha>` → `FrmVoluntarioInscricaoDetalhes.aspx`
+  (confere convênio/evento/data) → enviar `txtJustificativa` + `btnExcluir.x/.y` →
+  `alert('Exclusão de inscrição realizada com sucesso !')`. Sem captcha.
+- `/api/diag-nav` (POST, header `X-Scheduler-Secret`): executa passos get/postback/submit numa
+  sessão e devolve resumo das páginas. Ferramenta de mapeamento; **só apagar/alterar algo no
+  site com pedido explícito do dono.**
+- Senha do PROEIS trocada pelo dono em 30/12 → env `PROEIS_PASSWORD` do Cloud Run atualizada.
+- Evento com `hora_evento` em branco casa a vaga só pelo nome (qualquer horário).
+
 ## ⚠️ Robô agendado IGNORA evento sem data — agora com AVISO (corrigido 03/11)
 `_scheduled_run_requests()` (api/index.py) expande `data_evento` por vírgula; **evento
 com data em branco gera ZERO sub-eventos e some da rodada**. No botão **Executar** do
