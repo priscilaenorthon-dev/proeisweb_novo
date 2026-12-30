@@ -1494,6 +1494,124 @@ async function loadServicos() {
   }
 }
 
+// ── Cancelar Inscrição Page ────────────────────────────────
+const CANCEL_JUSTIFICATIVA_PADRAO = 'Inscricao realizada por engano.';
+let _cancelServicos = [];
+
+function _renderCancelarLista(data) {
+  _cancelServicos = data.servicos || [];
+  if (_cancelServicos.length === 0) {
+    return `<div class="empty-state">
+      <div class="text-5xl mb-4">🎉</div>
+      <p class="text-gray-400 text-lg font-medium">Nenhuma inscrição marcada para cancelar</p>
+      ${data.nome ? `<p class="text-gray-600 text-sm mt-2">Conta: ${esc(data.nome)}</p>` : ''}
+    </div>`;
+  }
+  return `<div class="space-y-3">
+    ${_cancelServicos.map((s, i) => `
+      <div class="srv-card" id="cancel-card-${i}">
+        <div class="flex items-start justify-between gap-4 flex-wrap">
+          <div class="flex-1 min-w-0">
+            <div class="flex items-center gap-2 flex-wrap mb-2">
+              <span class="text-white font-semibold text-base">${esc(s.evento || '—')}</span>
+              <span class="badge-tipo ${s.tipo_vaga?.toLowerCase().includes('reserva') ? 'reserva' : 'titular'}">${esc(s.tipo_vaga || '—')}</span>
+            </div>
+            <div class="grid grid-cols-1 sm:grid-cols-2 gap-x-6 gap-y-1 text-sm text-gray-400">
+              ${s.data_hora ? `<span>📅 ${esc(s.data_hora)}</span>` : ''}
+              ${s.convenio ? `<span>🏢 ${esc(s.convenio)}</span>` : ''}
+            </div>
+          </div>
+          <button class="btn-danger" id="cancel-btn-${i}" onclick="cancelarInscricao(${i})">🗑️ Cancelar inscrição</button>
+        </div>
+        <div id="cancel-msg-${i}" class="mt-3"></div>
+      </div>`).join('')}
+  </div>`;
+}
+
+async function renderCancelarPage() {
+  document.getElementById('content').innerHTML = `
+    <div class="p-6">
+      <div class="flex items-center justify-between mb-4 flex-wrap gap-3">
+        <div>
+          <h2 class="text-2xl font-bold text-white">Cancelar Inscrição</h2>
+          <p class="text-gray-500 text-sm mt-1">Apaga no portal PROEIS uma inscrição que você marcou</p>
+        </div>
+        <button id="cancel-reload-btn" onclick="loadCancelar()" class="btn-primary">🔄 Atualizar</button>
+      </div>
+      <div class="mb-5">
+        <label class="block text-sm text-gray-400 mb-1" for="cancel-justificativa">Justificativa enviada ao site</label>
+        <input id="cancel-justificativa" type="text" maxlength="200" class="w-full"
+               style="background:#111827;border:1px solid #374151;border-radius:8px;padding:10px 12px;color:#e5e7eb;"
+               value="${esc(CANCEL_JUSTIFICATIVA_PADRAO)}" />
+      </div>
+      <div id="cancel-body">
+        <div class="flex items-center gap-3 text-gray-400 py-10 justify-center"><span class="animate-spin text-2xl">⏳</span> Carregando inscrições...</div>
+      </div>
+    </div>`;
+  await loadCancelar();
+}
+
+async function loadCancelar() {
+  const s = storage.getSettings();
+  const body = document.getElementById('cancel-body');
+  const btn = document.getElementById('cancel-reload-btn');
+  if (!(await hasUsableCredentials(s))) {
+    if (body) body.innerHTML = '<div class="result-badge result-err">❌ Credenciais não configuradas.</div>';
+    return;
+  }
+  if (btn) btn.disabled = true;
+  if (body) body.innerHTML = '<div class="flex items-center gap-3 text-gray-400 py-10 justify-center"><span class="animate-spin text-2xl">⏳</span> Carregando inscrições...</div>';
+  try {
+    const r = await fetch('/api/servicos-marcados', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ login: s.login, password: s.password, gemini_api_key: s.gemini_api_key }),
+    });
+    const data = await r.json();
+    if (!data.ok) { if (body) body.innerHTML = `<div class="result-badge result-err">❌ ${esc(data.message)}</div>`; return; }
+    _saveServicosCache(data);
+    if (body) body.innerHTML = _renderCancelarLista(data);
+  } catch (err) {
+    if (body) body.innerHTML = `<div class="result-badge result-err">❌ Erro: ${esc(err.message)}</div>`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function cancelarInscricao(i) {
+  const srv = _cancelServicos[i];
+  if (!srv) return;
+  const just = (document.getElementById('cancel-justificativa')?.value || '').trim();
+  const msg = document.getElementById(`cancel-msg-${i}`);
+  if (!just) { if (msg) msg.innerHTML = '<div class="result-badge result-err">❌ Escreva a justificativa.</div>'; return; }
+  if (!confirm(`Cancelar esta inscrição no PROEIS?\n\n${srv.evento}\n${srv.data_hora} — ${srv.tipo_vaga || ''}\n\nJustificativa: ${just}\n\nNão dá para desfazer.`)) return;
+  document.querySelectorAll('[id^="cancel-btn-"]').forEach(b => { b.disabled = true; });
+  if (msg) msg.innerHTML = '<div class="flex items-center gap-2 text-gray-400 text-sm"><span class="animate-spin">⏳</span> Cancelando no site...</div>';
+  const s = storage.getSettings();
+  try {
+    const r = await fetch('/api/cancelar-inscricao', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        login: s.login, password: s.password, gemini_api_key: s.gemini_api_key,
+        convenio: srv.convenio, evento: srv.evento, data_hora: srv.data_hora, justificativa: just,
+      }),
+    });
+    const data = await r.json();
+    if (data.ok) {
+      _saveServicosCache({ ok: true, nome: '', servicos: data.servicos || [] });
+      const body = document.getElementById('cancel-body');
+      if (body) body.innerHTML =
+        `<div class="result-badge result-ok mb-4">✅ ${esc(srv.evento)} de ${esc(srv.data_hora)} cancelada. ${esc(data.message || '')}</div>` +
+        _renderCancelarLista({ servicos: data.servicos || [] });
+    } else {
+      if (msg) msg.innerHTML = `<div class="result-badge result-err">❌ ${esc(data.message || 'Não foi possível cancelar.')}</div>`;
+      document.querySelectorAll('[id^="cancel-btn-"]').forEach(b => { b.disabled = false; });
+    }
+  } catch (err) {
+    if (msg) msg.innerHTML = `<div class="result-badge result-err">❌ Erro: ${esc(err.message)}</div>`;
+    document.querySelectorAll('[id^="cancel-btn-"]').forEach(b => { b.disabled = false; });
+  }
+}
+
 // ── Como usar Page ─────────────────────────────────────────
 async function renderHelpPage() {
   document.getElementById('content').innerHTML = `
@@ -1572,6 +1690,7 @@ async function renderPage() {
   c.innerHTML = '<div class="flex items-center justify-center h-full"><span class="text-gray-600">Carregando...</span></div>';
   if      (state.page === 'events')   await renderEventsPage();
   else if (state.page === 'servicos') await renderServicosPage();
+  else if (state.page === 'cancelar') await renderCancelarPage();
   else if (state.page === 'listar')   await renderListarPage();
   else if (state.page === 'run')      await renderRunPage();
   else if (state.page === 'settings') await renderSettingsPage();

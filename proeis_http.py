@@ -2774,6 +2774,80 @@ class ProeisHTTP:
         except Exception:
             return ""
 
+    def cancel_inscricao(self, convenio: str, evento: str, data_hora: str, justificativa: str) -> str:
+        """Apaga UMA inscricao do voluntario (Escala > Inscricoes > excluir).
+
+        Fluxo mapeado em 30/12 no site real. So exclui se achar exatamente uma linha
+        com o mesmo evento e a mesma data/hora, e confere de novo na tela de
+        confirmacao antes de enviar. Devolve a mensagem de sucesso do site.
+        """
+        m = re.match(r"^\s*(\d{2}/\d{2}/\d{4})\s+(\d{2}:\d{2})", data_hora or "")
+        if not m or not norm(evento) or not norm(convenio):
+            raise AutomationError("Dados insuficientes para cancelar (convenio, evento e data/hora dd/mm/aaaa hh:mm).")
+        data_br, hora = m.group(1), m.group(2)
+        if not (justificativa or "").strip():
+            raise AutomationError("Justificativa obrigatoria para cancelar.")
+
+        def _opcao(soup: BeautifulSoup, select_name: str, texto: str) -> str:
+            alvo = norm(texto)
+            for opt in soup.select(f"select[name='{select_name}'] option"):
+                if norm(opt.get_text(" ", strip=True)) == alvo:
+                    return opt.get("value", "")
+            raise AutomationError(f"'{texto}' nao aparece em {select_name} na tela de inscricoes.")
+
+        _log("VAGA", f"[cancelar] Procurando inscricao: '{evento}' em {data_br} {hora} ({convenio}).")
+        soup = self.request("GET", MENU_URL)
+        soup = self.postback("btnEscala")
+        if not soup.select_one("#btnConsultar"):
+            raise AutomationError("Nao cheguei na tela de inscricoes (Escala).")
+        conv_val = _opcao(soup, "ddlConvenio", convenio)
+        payload = self.form_payload(soup)
+        payload.update({"ddlConvenio": conv_val, "txtDtEvento": data_br, "btnConsultar": "Filtrar"})
+        soup = self.post_form(payload)
+        ev_val = _opcao(soup, "ddlEvento", evento)
+        payload = self.form_payload(soup)
+        payload.update({"ddlConvenio": conv_val, "txtDtEvento": data_br, "ddlEvento": ev_val, "btnConsultar": "Filtrar"})
+        soup = self.post_form(payload)
+
+        alvo_ev, alvo_dt = norm(evento), f"{data_br} {hora}"
+        achados: list[str] = []
+        for tr in soup.select("#grdInscricoes tr"):
+            texto = tr.get_text(" ", strip=True)
+            if alvo_ev not in norm(texto) or alvo_dt not in texto:
+                continue
+            for a in tr.select("a[href]"):
+                mm = re.search(r"__doPostBack\('grdInscricoes','(Delete\$\d+)'\)", a.get("href", ""))
+                if mm:
+                    achados.append(mm.group(1))
+        if len(achados) != 1:
+            raise AutomationError(
+                f"Esperava exatamente 1 inscricao de '{evento}' em {alvo_dt}; achei {len(achados)}. Nada foi apagado."
+            )
+        soup = self.postback("grdInscricoes", achados[0])
+
+        def _campo(nome: str) -> str:
+            el = soup.select_one(f"input[name='{nome}']")
+            return (el.get("value", "") if el else "").strip()
+        if norm(_campo("txtNmEvento")) != alvo_ev or not _campo("txtDtEvento").startswith(alvo_dt):
+            raise AutomationError(
+                f"A tela de confirmacao mostra '{_campo('txtNmEvento')}' em '{_campo('txtDtEvento')}', "
+                f"diferente do pedido. Nada foi apagado."
+            )
+        if not soup.select_one("#btnExcluir"):
+            raise AutomationError("Tela de confirmacao sem o botao de excluir. Nada foi apagado.")
+        payload = self.form_payload(soup)
+        payload.update({"txtJustificativa": justificativa.strip(), "btnExcluir.x": "12", "btnExcluir.y": "9"})
+        _log("VAGA", f"[cancelar] Confirmando exclusao de '{evento}' {alvo_dt}...")
+        soup = self.post_form(payload)
+        alertas = [a2 for _q, a2 in re.findall(r"alert\((['\"])(.*?)\1\)", str(soup))]
+        ok_msg = next((a2 for a2 in alertas if "sucesso" in norm(a2) and "exclus" in norm(a2)), "")
+        if not ok_msg:
+            raise AutomationError(
+                "O site nao confirmou a exclusao. Mensagens: " + (" | ".join(alertas) or "(nenhuma)")
+            )
+        _log("VAGA", f"[cancelar] Site confirmou: {ok_msg}")
+        return ok_msg
+
     def audit_marking(self, nome_evento: str, data_evento: str = "", hora_evento: str = "") -> str:
         """Confere na lista de marcados QUAL data/hora o site realmente gravou.
 

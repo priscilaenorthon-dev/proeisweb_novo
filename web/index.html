@@ -13,7 +13,7 @@
   <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=1" />
   <link rel="apple-touch-icon" href="/icon-180.png?v=1" />
   <link rel="stylesheet" href="/tailwind.css?v=1" />
-  <link rel="stylesheet" href="/styles.css?v=1" />
+  <link rel="stylesheet" href="/styles.css?v=2" />
 </head>
 <body class="bg-gray-950 text-gray-100 min-h-screen flex overflow-hidden app-shell">
 
@@ -35,6 +35,9 @@
       </button>
       <button onclick="navigate('servicos')" id="nav-servicos" class="nav-item w-full">
         <span class="nav-icon">📅</span><span class="nav-label">Serviços</span>
+      </button>
+      <button onclick="navigate('cancelar')" id="nav-cancelar" class="nav-item w-full">
+        <span class="nav-icon">🗑️</span><span class="nav-label">Cancelar</span>
       </button>
       <button onclick="navigate('listar')" id="nav-listar" class="nav-item w-full">
         <span class="nav-icon">🔍</span><span class="nav-label">Vagas</span>
@@ -72,7 +75,7 @@
     <div id="modal-box" class="bg-gray-900 rounded-xl border border-gray-700 w-full max-w-2xl max-h-[92vh] overflow-y-auto shadow-2xl"></div>
   </div>
 
-  <script src="/app.js?v=1"></script>
-  <script src="/proeis-fixes.js?v=1"></script>
+  <script src="/app.js?v=2"></script>
+  <script src="/proeis-fixes.js?v=2"></script>
 </body>
 </html>

@@ -3,6 +3,7 @@
   const LABELS = {
     events: 'Eventos',
     servicos: 'Servi\u00e7os Marcados',
+    cancelar: 'Cancelar Inscri\u00e7\u00e3o',
     listar: 'Listar Vagas',
     run: 'Executar',
     schedule: 'Agendar Automa\u00e7\u00e3o',

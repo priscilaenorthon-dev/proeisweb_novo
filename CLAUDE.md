@@ -387,6 +387,14 @@ apurada (dono apagou? lista só mostra o que o site quer?). Mesmo padrão de 04�
 - Senha do PROEIS trocada pelo dono em 30/12 → env `PROEIS_PASSWORD` do Cloud Run atualizada.
 - Evento com `hora_evento` em branco casa a vaga só pelo nome (qualquer horário).
 
+### Tela "Cancelar" no app (30/12, pedido do dono)
+Menu **Cancelar** (`renderCancelarPage` em `web/app.js`): lista as inscrições marcadas, botão
+"Cancelar inscrição" em cada uma, justificativa pré-preenchida `Inscricao realizada por engano.`
+(editável), com confirmação. Backend: `POST /api/cancelar-inscricao` →
+`ProeisHTTP.cancel_inscricao(convenio, evento, data_hora, justificativa)`. Só apaga se achar
+**exatamente 1** linha com mesmo evento + data/hora e a tela de confirmação conferir; recusa
+se o robô estiver rodando; grava log `kind=cancelar`. Teste: `tests/test_cancelar_inscricao.py`.
+
 ## ⚠️ Robô agendado IGNORA evento sem data — agora com AVISO (corrigido 03/11)
 `_scheduled_run_requests()` (api/index.py) expande `data_evento` por vírgula; **evento
 com data em branco gera ZERO sub-eventos e some da rodada**. No botão **Executar** do
@@ -457,6 +465,7 @@ faturamento (foi o que houve em 08/10: APIs 403, app 503, rodada da quinta perdi
 - `python3 tests/test_sem_espera.py` — padrão atual: sem esperar 15s entre marcações (decisão do dono).
 - `python3 tests/test_site_travado.py` — site mudo vira sondagem curta, sem login à toa e sem estourar a janela.
 - `python3 tests/test_rodada_ate_7h.py` — rodada de 1h não encerra cedo e pega vaga publicada 40 min depois.
+- `python3 tests/test_cancelar_inscricao.py` — cancelamento só apaga exatamente a inscrição pedida.
 - Dependências não vêm no container:
   `python3 -m pip install -q --break-system-packages beautifulsoup4 requests fastapi pydantic google-cloud-firestore`
   (os 3 primeiros testes só precisam de `beautifulsoup4 requests`; `test_log_recorte` importa `api.index`).

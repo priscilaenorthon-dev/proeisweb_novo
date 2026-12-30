@@ -772,6 +772,65 @@ def get_servicos_marcados(body: ServicosRequest):
     except Exception as exc:
         return {"ok": False, "message": str(exc), "servicos": [], "nome": ""}
 
+class CancelarRequest(BaseModel):
+    login: str = ""
+    password: str = ""
+    gemini_api_key: str = ""
+    convenio: str = ""
+    evento: str = ""
+    data_hora: str = ""
+    justificativa: str = "Inscricao realizada por engano."
+
+
+@app.post("/api/cancelar-inscricao")
+def cancelar_inscricao(body: CancelarRequest):
+    """Apaga uma inscricao marcada (tela Cancelar do app). Uma por chamada."""
+    load_env_file()
+    login_val = body.login or os.getenv("PROEIS_LOGIN", "")
+    pwd_val = body.password or os.getenv("PROEIS_PASSWORD", "")
+    gemini_key = body.gemini_api_key or os.getenv("GEMINI_API_KEY", "")
+    if not login_val or not pwd_val or not gemini_key:
+        return {"ok": False, "message": "Credenciais nao configuradas.", "servicos": []}
+    with _batch_guard:
+        active = _current_batch.get("run")
+        if active is not None and not active.done.is_set():
+            return {"ok": False, "servicos": [],
+                    "message": "O robo esta marcando vagas agora. Tente cancelar depois que ele terminar."}
+    op_id = uuid.uuid4().hex[:8]
+    linhas = [f"[OP] Cancelamento pedido: '{body.evento}' {body.data_hora} ({body.convenio}) | "
+              f"justificativa='{body.justificativa}'"]
+    status, msg, servicos = "erro", "", []
+    _account_enter()
+    try:
+        client = ProeisHTTP(login=login_val, password=pwd_val, gemini_api_key=gemini_key, debug=False)
+        if not _try_restore_session(client):
+            login_with_retries(client, "Cancelar inscricao")
+        msg = client.cancel_inscricao(body.convenio, body.evento, body.data_hora, body.justificativa)
+        soup = client.request("GET", MENU_URL)
+        ta = soup.select_one("#txtEveVoluntario")
+        servicos = _parse_servicos(ta.get_text("\n", strip=True) if ta else "")
+        ainda = any(s.get("evento") == body.evento and s.get("data_hora") == body.data_hora for s in servicos)
+        if ainda:
+            status, msg = "erro", "O site disse que excluiu, mas a inscricao ainda aparece na lista. Confira no site."
+        else:
+            status = "cancelado"
+        _resave_current_session(client)
+    except Exception as exc:  # noqa: BLE001
+        msg = str(exc)
+    finally:
+        _account_exit()
+    linhas.append(f"[OP] Cancelamento encerrado: status={status} | {msg}")
+    for linha in linhas:
+        print(linha)
+    try:
+        _save_operation_log(op_id, "cancelar", status, linhas,
+                            f"{datetime.now().strftime('%Y%m%d_%H%M%S')}_{op_id}_cancelar.log",
+                            {"status": status, "op_id": op_id, "message": msg})
+    except Exception:
+        pass
+    return {"ok": status == "cancelado", "message": msg, "servicos": servicos, "op_id": op_id}
+
+
 @app.get("/api/env-defaults")
 def get_env_defaults():
     load_env_file()
