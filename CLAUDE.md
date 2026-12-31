@@ -413,6 +413,29 @@ Nos testes reais de 03/12 a espera deu 15,9s e 0 recusas vs 20,5s e 16 recusas s
 marcações. **Não logar em sistema concorrente (conta de terceiros) — recusado; sem navegador na
 sessão de nuvem de qualquer forma.**
 
+### Melhorias de 01/01 (pedido do dono, após análise do concorrente) — 3 implementadas
+Baseadas no documento de comparação com o sistema concorrente (ele NÃO prova vantagem:
+marcou 2/4; os horários "6h00:03/6h00:12" eram da listagem, não da confirmação). As 3:
+1. **Tolerância de horário** (`HORA_TOLERANCIA_MIN`, código default 0, **produção=15**):
+   `event_matches`/`event_match_score` casam a hora pedida com uma vaga de horário próximo
+   quando não há a exata (igual ao ±10 min do concorrente). SEMPRE prefere a exata; pontua
+   menos quanto mais longe; fora da folga não casa. Teste: `tests/test_tolerancia_horario.py`.
+2. **Virada das 6h reinicia a fila na ordem cadastrada** (`run_batch_events`, env `BATCH_RESCAN_6H`):
+   antes só limpava o cache; agora, no 1º instante após 6h00, reconstrói `fila` como
+   `enumerate(events,1)` dos não-confirmados (04/01, 05/01, …) e limpa `dropped`/`dead_rounds`.
+   Em 31/12 a fila estava no evento 12 às 6h00 e 04–06/01 só foram tentadas às 6h02.
+   Teste: `tests/test_virada_6h_ordem.py`.
+3. **Relogin após cada marcação REMOVIDO** (`RELOGIN_AFTER_MARK`, produção=0): a conclusão
+   "uma marcação por login" era obsoleta (o que conta é o tempo/15s). O relogin virou resíduo;
+   desligado. A sessão segue válida após marcar (auditoria/menu funcionam na mesma sessão).
+Tudo em produção **por env no Cloud Run** (rev 00186+): `HORA_TOLERANCIA_MIN=15`,
+`RELOGIN_AFTER_MARK=0` (cooldown 15.5 + varredura de 00185 mantidos).
+**Conferir na 1ª quinta:** 04/01 tentada às 6h00 (não 6h02); vagas casadas por horário próximo;
+sem logins extras entre marcações; intervalo entre vagas ~15s sem recusas.
+📌 Recusado logar em sistema concorrente (conta de terceiros). Branch de deploy =
+`claude/cloud-logs-access-12zrvi` (o `main` está velho — por isso uma análise externa viu
+"GitHub não bate com produção").
+
 ## ⚠️ Robô agendado IGNORA evento sem data — agora com AVISO (corrigido 03/11)
 `_scheduled_run_requests()` (api/index.py) expande `data_evento` por vírgula; **evento
 com data em branco gera ZERO sub-eventos e some da rodada**. No botão **Executar** do
@@ -484,6 +507,8 @@ faturamento (foi o que houve em 08/10: APIs 403, app 503, rodada da quinta perdi
 - `python3 tests/test_site_travado.py` — site mudo vira sondagem curta, sem login à toa e sem estourar a janela.
 - `python3 tests/test_rodada_ate_7h.py` — rodada de 1h não encerra cedo e pega vaga publicada 40 min depois.
 - `python3 tests/test_cancelar_inscricao.py` — cancelamento só apaga exatamente a inscrição pedida.
+- `python3 tests/test_tolerancia_horario.py` — tolerância de horário casa vaga próxima; prefere a exata.
+- `python3 tests/test_virada_6h_ordem.py` — às 6h00 a fila reinicia na ordem cadastrada.
 - Dependências não vêm no container:
   `python3 -m pip install -q --break-system-packages beautifulsoup4 requests fastapi pydantic google-cloud-firestore`
   (os 3 primeiros testes só precisam de `beautifulsoup4 requests`; `test_log_recorte` importa `api.index`).

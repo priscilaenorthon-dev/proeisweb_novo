@@ -366,6 +366,38 @@ def _time_tokens(value: str | None) -> set[str]:
     return tokens
 
 
+def _hhmm_to_min(token: str) -> int | None:
+    try:
+        h, m = token.split(":")
+        return int(h) * 60 + int(m)
+    except Exception:
+        return None
+
+
+def _hora_tolerancia_min() -> int:
+    """Folga (minutos) para casar a hora da vaga com a pedida (0 = hora exata).
+
+    O concorrente aceita, p.ex., 06:30 com +/-10 min. HORA_TOLERANCIA_MIN religa
+    isso no nosso: casa 06:00 com uma vaga de 06:10 quando nao ha a exata.
+    """
+    try:
+        return max(0, int(float(os.getenv("HORA_TOLERANCIA_MIN", "0"))))
+    except Exception:
+        return 0
+
+
+def hora_dentro_tolerancia(wanted: set[str], available: set[str], tol: int) -> int | None:
+    """Menor distancia (min) entre uma hora pedida e uma disponivel, se <= tol."""
+    if tol <= 0 or not wanted or not available:
+        return None
+    wmin = [v for v in (_hhmm_to_min(t) for t in wanted) if v is not None]
+    amin = [v for v in (_hhmm_to_min(t) for t in available) if v is not None]
+    if not wmin or not amin:
+        return None
+    best = min(abs(a - w) for w in wmin for a in amin)
+    return best if best <= tol else None
+
+
 def normalize_captcha_answer(value: str) -> str:
     return re.sub(r"[^A-Za-z0-9]", "", value or "").upper()
 
@@ -2378,7 +2410,11 @@ class ProeisHTTP:
             if not wanted:
                 return norm_match(hora) in label_norm
             available = _time_tokens(label)
-            return bool(wanted & available)
+            if wanted & available:
+                return True
+            # Tolerancia de horario (HORA_TOLERANCIA_MIN): casa com uma vaga de
+            # horario proximo quando nao ha a hora exata (como faz o concorrente).
+            return hora_dentro_tolerancia(wanted, available, _hora_tolerancia_min()) is not None
 
         def endereco_matches(raw_endereco: str) -> bool:
             if not raw_endereco:
@@ -2425,6 +2461,12 @@ class ProeisHTTP:
                 score += 300
             elif norm_match(hora_evento) in label_norm:
                 score += 180
+            else:
+                # Hora dentro da tolerancia pontua menos que a exata e cai com a
+                # distancia, para o robo preferir a vaga do horario mais proximo.
+                _dist = hora_dentro_tolerancia(wanted, available, _hora_tolerancia_min())
+                if _dist is not None:
+                    score += max(10, 200 - _dist * 8)
         if turno and norm_match(turno) in label_norm:
             score += 100
         if endereco:
@@ -3676,6 +3718,20 @@ def run_batch_events(
         next_pending: list[tuple[int, dict[str, Any]]] = []
         fila = list(pending)
         while fila:
+            # Virada das 6h: assim que o relogio cruza 6h00, reinicia a fila na
+            # ordem cadastrada (04/01, 05/01, ...) para o 1o clique das 6h ir ao
+            # 1o evento, e nao onde a fila estiver (em 31/12 a fila estava no
+            # evento 12 as 6h00). Descarta as datas cortadas e telas em cache.
+            if _rescan_6h_pending and (datetime.now() - timedelta(hours=3)).hour >= 6:
+                _log("INFO", "Virada das 6h: reiniciando a fila na ordem cadastrada (lote novo de vagas).")
+                fila = [(i, ev) for i, ev in enumerate(events, 1) if confirmed_per_event.get(i, 0) < 1]
+                next_pending = []
+                dropped.clear()
+                dead_rounds.clear()
+                last_group = ("", "", "")
+                client.soup = None
+                _rescan_6h_pending = False
+                continue
             index, event = fila.pop(0)
             nome = event.get("nome_evento", "")
             quantidade = 1  # sempre 1 vaga por evento
