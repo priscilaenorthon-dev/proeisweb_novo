@@ -395,6 +395,24 @@ Menu **Cancelar** (`renderCancelarPage` em `web/app.js`): lista as inscrições 
 **exatamente 1** linha com mesmo evento + data/hora e a tela de confirmação conferir; recusa
 se o robô estiver rodando; grava log `kind=cancelar`. Teste: `tests/test_cancelar_inscricao.py`.
 
+### Rodada de 31/12 — 1 titular; dono RELIGOU a espera+varredura (01/01)
+Marcou **RAS SÃO FIDÉLIS 07/01 14h (6h00:07)**. Logo depois achou DUAS titular em 08/01
+(MOTO 13h e RAS 14h) ainda na tela e **perdeu as duas**: com `MARK_COOLDOWN_SECONDS=0` o robô
+clicou 6x em 5s, tomou "Aguarde 15 segundos" em todas e **saiu às 6h00:15 — 7s antes de a trava
+liberar** (6h00:22); quando voltou (6h01:48) já tinham levado. A vaga estava na tela nas 6
+recusas (`[diagnostico] a vaga alvo AINDA aparece`). As datas 04–06/01 só foram alcançadas
+~6h02 (fila começou em 07/01 às 6h00); 09–10/01 sem titular; resto da hora: 643 telas vazias.
+📌 **DECISÃO DO DONO (01/01): RELIGAR a espera de 15s + varredura** — o dono quer pegar as vagas
+seguintes que hoje se perdem na trava (apontou que uma automação concorrente marca várias).
+Reverte a decisão de 03/12. Feito **só por env no Cloud Run** (sem deploy; código já existia):
+`MARK_COOLDOWN_SECONDS=15.5`, `MARK_COOLDOWN_RETRY_SECONDS=3`, `MARK_COOLDOWN_SCAN=1` (rev 00185).
+Efeito: a 1ª vaga continua saindo no 1º segundo; a 2ª+ passa a sair ~15–16s depois, SEM recusas,
+e a espera vira varredura (`[varredura]`) que leva o próximo clique a uma data com vaga.
+Nos testes reais de 03/12 a espera deu 15,9s e 0 recusas vs 20,5s e 16 recusas sem espera.
+**Conferir na 1ª quinta:** linhas `[varredura]`/`[intervalo]`, nº de recusas e o intervalo entre
+marcações. **Não logar em sistema concorrente (conta de terceiros) — recusado; sem navegador na
+sessão de nuvem de qualquer forma.**
+
 ## ⚠️ Robô agendado IGNORA evento sem data — agora com AVISO (corrigido 03/11)
 `_scheduled_run_requests()` (api/index.py) expande `data_evento` por vírgula; **evento
 com data em branco gera ZERO sub-eventos e some da rodada**. No botão **Executar** do
